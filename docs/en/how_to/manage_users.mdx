@@ -61,7 +61,21 @@ kubectl -n <namespace> create secret generic <instance>-users \
   --from-literal=app-sha256=<app-sha256-hex>
 ```
 
-The manifest then uses `app/k8s_secret_password_sha256_hex: <namespace>/<instance>-users/app-sha256` instead of `app/password_sha256_hex`. The value is `<namespace>/<secret-name>/<key>`. The operator reads the Secret when it processes the instance and writes the hash into the ConfigMap, exactly as if it had been in the manifest. See "Change a password" below for what that means when you rotate it.
+The manifest then sets `app/password_sha256_hex` from the Secret instead of writing the hash in place:
+
+```yaml
+      app/password_sha256_hex:
+        valueFrom:
+          secretKeyRef:
+            name: <instance>-users
+            key: app-sha256
+```
+
+The Secret must be in the instance's namespace; `secretKeyRef` has no namespace field. The operator does not read the Secret: the pods receive the hash as an environment variable, and the generated `users.d` file only refers to that variable. Changing the Secret therefore needs a pod restart; see "Change a password" below.
+
+:::warning
+Do not use the older `app/k8s_secret_password_sha256_hex: <namespace>/<secret>/<key>` form. It was removed in v4.5.1, where an instance using it stops reconciling with `RemovedSecretRefSyntax`. A compatibility mode planned for v4.5.2 (not yet released) accepts it again only when `<namespace>` is the instance's own namespace, as a deprecated form planned for removal in 4.6. Migrate to `valueFrom.secretKeyRef` rather than waiting for it.
+:::
 
 ## Step 3: declare the account
 
@@ -142,22 +156,28 @@ Nowhere in the cluster, for an account declared with a hash. The manifest, the C
 
 The exceptions: a plain `password:` key stays readable in the instance manifest; a Secret-backed account's reference, shown by `kubectl -n <namespace> get chi <instance> -o jsonpath='{.spec.configuration.users}'`, points at the Secret, which holds whatever you stored there; and the operator's own account keeps a plain password in the Secret `clickhouse-operator` in the `operators` namespace.
 
-## Change a password
+## Change a password \{#change-a-password\}
 
 Replace the hash in the manifest with the hash of the new password and apply the manifest. Within one to two minutes the old password stops working and the new one works on every replica (about 75 seconds on the slowest of three replicas in testing); nothing restarts. Connections that are already open stay open until the client closes them.
 
 The replicas do not switch at the same moment. Each pod reloads the file on its own, so for roughly 30 seconds one replica may accept only the old password while another accepts only the new one, and a login through the Service succeeds or fails depending on which replica it lands on. Switch your application to the new password only after the old one is refused on every replica, or give it both and let it retry.
 
-If the hash lives in a Secret, update the Secret and then make the operator process the instance again. The operator does not watch Secrets, so a Secret change on its own changes nothing in the pods. Set `spec.taskID` to any new value to trigger the operator:
+If the hash lives in a Secret, update the Secret and then restart the pods. The value reaches the server through an environment variable, which is fixed when a pod starts, so neither the Secret change nor a new `spec.taskID` changes the password in running pods. Ask the operator for one rolling restart, one replica at a time:
 
 ```bash
 kubectl -n <namespace> create secret generic <instance>-users \
   --from-literal=app-sha256=<new-app-sha256-hex> --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n <namespace> patch chi <instance> --type merge \
-  -p "{\"spec\":{\"taskID\":\"rotate-$(date +%s)\"}}"
+  -p "{\"spec\":{\"restart\":\"RollingUpdate\",\"taskID\":\"rotate-$(date +%s)\"}}"
 ```
 
-Then watch the instance return to `Completed` as in step 3 and check the login as in step 4.
+Wait until the instance returns to `Completed` as in step 3, then remove `restart` so that later changes do not restart the pods again, and check the login as in step 4:
+
+```bash
+kubectl -n <namespace> patch chi <instance> --type json -p '[{"op":"remove","path":"/spec/restart"}]'
+```
+
+Instances with a single replica are unavailable while their pod restarts. If you need password changes without restarts, keep the hash in the manifest as `app/password_sha256_hex` instead of in a Secret.
 
 ## Give an account more privileges
 
