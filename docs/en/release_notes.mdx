@@ -11,7 +11,7 @@ i18n:
 
 ### New and Optimized Features
 
-- **Operator rebased on Altinity clickhouse-operator 0.27.4.** The operator and metrics exporter are now built from the upstream 0.27.4 release instead of 0.20.0, bringing the upstream fixes and features between those versions. The package name, the `clickhouse.altinity.com/v1` API group and existing instances are unchanged.
+- **Operator rebased on Altinity clickhouse-operator 0.27.4.** The operator and metrics exporter are now built from the upstream 0.27.4 release instead of 0.20.0, bringing the upstream fixes and features between those versions. The package name and the `clickhouse.altinity.com/v1` API group are unchanged. Instances that use the `k8s_secret_` / `k8s_secret_env_` user settings syntax are affected; see [Breaking changes and deprecations](#breaking-changes-v451).
 - **Operator-managed Keeper quorums.** The new `ClickHouseKeeperInstallation` resource (short name `chk`, API group `clickhouse-keeper.altinity.com/v1`) deploys and manages a ClickHouse Keeper quorum. The operator supplies the server image, the Keeper configuration, a Service per member, a client Service and a PodDisruptionBudget, and runs the pods under the Pod Security Admission `restricted` profile. Keeper runs from the ClickHouse server image the product already ships, so no image is added. See [Deploy a Keeper quorum](how_to/deploy_keeper_quorum.mdx).
 - **Refer to a quorum by name.** A `ClickHouseInstallation` can name a `ClickHouseKeeperInstallation` under `spec.configuration.zookeeper.keeper` instead of listing member addresses under `zookeeper.nodes`. The operator waits for the quorum to be ready and writes the members' addresses into the ClickHouse® configuration. `zookeeper.nodes` remains supported for quorums you run yourself.
 - **ClickHouse® engine 26.8.39.19.** The default server image moves from 25.8.33.6 (25.8 LTS) to 26.8.39.19 (26.8 LTS). New instances and `ClickHouseKeeperInstallation` quorums use 26.8.39.19 by default; existing instances that pin a server image in their pod template keep that image until you update it, as described in [Upgrade](upgrade.mdx#upgrade-from-v44x-to-v450). On `arm64`, the server image packages the `arm_v80compat` (`armv8.0-a+crc`) build for compatibility with ARMv8.0+ processors including Huawei Kunpeng 920.
@@ -22,6 +22,23 @@ i18n:
 - **Upgrading the operator restarts ClickHouse pods once.** The new operator renders host configuration and StatefulSets differently, so every instance is updated with one rolling restart, one host at a time, and keeps its data volumes. Instances with a single replica are unavailable while their pod restarts. See [Upgrade](upgrade.mdx#upgrade-from-v44x-to-v450).
 - **Hand-built Keeper quorums are not affected.** Instances that list a quorum's members under `zookeeper.nodes` keep working. Moving to a `ClickHouseKeeperInstallation` is optional and described in [Deploy a Keeper quorum](how_to/deploy_keeper_quorum.mdx#migrate-from-a-manual-keeper-statefulset-to-clickhousekeeperinstallation).
 - **Rolling the operator back to v4.4.x is not supported once a `ClickHouseKeeperInstallation` exists.**
+
+### Breaking Changes and Deprecations (upstream 0.20.0 → 0.27.4) \{#breaking-changes-v451\}
+
+- **The `k8s_secret_` and `k8s_secret_env_` user settings syntax is removed in v4.5.1.** Upstream 0.27.4 removed it because a `<namespace>/<secret>/<key>` value was read with the operator's own permissions, so an instance could read a Secret from any namespace. On v4.5.1 an instance that still uses any `k8s_secret_*` field under `spec.configuration.users` is set to `Aborted` with `[RemovedSecretRefSyntax]` in `status.errors`. Its pods keep running with the configuration they already have, but the operator applies no further change to it, including scaling and configuration edits, until the manifest is migrated.
+- **Planned for v4.5.2 (not yet released): same-namespace references accepted again, as a deprecated form.** v4.5.2 is planned to convert a three-part `<namespace>/<secret>/<key>` value whose namespace is the instance's own namespace to `valueFrom.secretKeyRef`, so that the instance keeps reconciling, and to record a `DeprecatedSecretRefSyntax` warning event on the instance. Even then, the following will still abort with `RemovedSecretRefSyntax`: a Secret in another namespace, the two-part `<secret>/<key>` form (it was resolved in the operator's namespace, not the instance's), and malformed values. The deprecated form is planned to be removed in 4.6. Until v4.5.2 is released, v4.5.1 accepts none of these forms; migrate to `valueFrom.secretKeyRef` as shown in [Manage users](how_to/manage_users.mdx).
+- **Secret-backed passwords now reach the server through an environment variable.** With `valueFrom.secretKeyRef` the server reads the value from an environment variable (`from_env` in the generated `users.d` file) instead of from the ConfigMap, so changing the Secret takes effect only after the pods restart. See [Change a password](how_to/manage_users.mdx#change-a-password).
+- **Check before you upgrade from v4.4.x or earlier.** List every instance and template that still uses the removed syntax:
+
+  ```bash
+  kubectl get chi,chit -A -o json | jq -r '
+    .items[] | . as $o
+    | (.spec.configuration.users // {}) | to_entries[]
+    | select(.key | test("(^|/)k8s_secret_"))
+    | "\($o.kind)\t\($o.metadata.namespace)/\($o.metadata.name)\t\(.key)=\(.value)"'
+  ```
+
+  An empty result means no instance is affected. For each line, check the value: a `<namespace>/<secret>/<key>` value whose namespace matches the instance can be migrated as shown in [Manage users](how_to/manage_users.mdx); for any other value, first create the Secret in the instance's namespace. Upgrade the operator to v4.5.1 only when the command prints nothing.
 
 ## v4.4.0
 
