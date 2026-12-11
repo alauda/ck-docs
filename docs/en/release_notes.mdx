@@ -7,6 +7,23 @@ i18n:
 
 # Release Notes
 
+## v4.5.2
+
+### New and Optimized Features
+
+- **Same-namespace `k8s_secret_*` compatibility mode (deprecated).** Accepts three-part `<namespace>/<secret>/<key>` references matching the `ClickHouseInstallation` namespace on `k8s_secret_` and `k8s_secret_env_` user settings (`password`, `password_sha256_hex`, `password_double_sha1_hex`), translating them to `valueFrom.secretKeyRef` and emitting a `DeprecatedSecretRefSyntax` Warning event. Cross-namespace references, two-part `<secret>/<key>` references, conflicting explicit `valueFrom` settings, and malformed values continue to abort with `RemovedSecretRefSyntax`. This compatibility form is deprecated and planned for removal in 4.6; migrate to `valueFrom.secretKeyRef` as shown in [Manage users](how_to/manage_users.mdx).
+- **CSV version annotations.** The operator ClusterServiceVersion now publishes `upstream-operator-version` (`0.27.4`), `clickhouse-server-version` (`26.8.39.19`), and `clickhouse-keeper-version` (`26.8.39.19`) in `metadata.annotations`. See [Lifecycle Policy](lifecycle_policy.mdx).
+- **Toolchain and operand security updates.** The operator and metrics exporter are built with Go 1.27.5 and `golang.org/x/net` 0.64.0 on updated `alpine:3.23.3`. The default server and log-helper operand images are updated to `clickhouse-server:v26.8.39.19-ce67c2f6` (AlmaLinux 10.3 Minimal) and `3rdparty/alpine:3.23.3-alauda-202612090221-ce67c2f6`.
+
+### Fixed Issues
+
+- **Upgrade compatibility for existing instances using same-namespace `k8s_secret_*` references.** Instances upgrading from v4.4.x or earlier with a same-namespace `<namespace>/<secret>/<key>` user setting keep reconciling on v4.5.2 instead of entering `Aborted` with `[RemovedSecretRefSyntax]`.
+- **Embedded web UI handler.** Built-in operator web UI pages return a neutral `404`.
+
+### Upgrade Notes
+
+- **Upgrading to v4.5.2.** Instances upgrading directly from v4.4.x receive the one-time rolling restart introduced by the 0.27.4 rebase. Instances upgrading from v4.5.1 whose pod templates do not pin an explicit server image roll once to `clickhouse-server:v26.8.39.19-ce67c2f6`. See [Upgrade](upgrade.mdx#upgrade-from-v44x-to-v450).
+
 ## v4.5.1
 
 ### New and Optimized Features
@@ -26,7 +43,7 @@ i18n:
 ### Breaking Changes and Deprecations (upstream 0.20.0 → 0.27.4) \{#breaking-changes-v451\}
 
 - **The `k8s_secret_` and `k8s_secret_env_` user settings syntax is removed in v4.5.1.** Upstream 0.27.4 removed it because a `<namespace>/<secret>/<key>` value was read with the operator's own permissions, so an instance could read a Secret from any namespace. On v4.5.1 an instance that still uses any `k8s_secret_*` field under `spec.configuration.users` is set to `Aborted` with `[RemovedSecretRefSyntax]` in `status.errors`. Its pods keep running with the configuration they already have, but the operator applies no further change to it, including scaling and configuration edits, until the manifest is migrated.
-- **Planned for v4.5.2 (not yet released): same-namespace references accepted again, as a deprecated form.** v4.5.2 is planned to convert a three-part `<namespace>/<secret>/<key>` value whose namespace is the instance's own namespace to `valueFrom.secretKeyRef`, so that the instance keeps reconciling, and to record a `DeprecatedSecretRefSyntax` warning event on the instance. Even then, the following will still abort with `RemovedSecretRefSyntax`: a Secret in another namespace, the two-part `<secret>/<key>` form (it was resolved in the operator's namespace, not the instance's), and malformed values. The deprecated form is planned to be removed in 4.6. Until v4.5.2 is released, v4.5.1 accepts none of these forms; migrate to `valueFrom.secretKeyRef` as shown in [Manage users](how_to/manage_users.mdx).
+- **Same-namespace references accepted again in v4.5.2, as a deprecated form.** Starting in v4.5.2, the operator converts a three-part `<namespace>/<secret>/<key>` value whose namespace is the instance's own namespace to `valueFrom.secretKeyRef`, so that the instance keeps reconciling, and records a `DeprecatedSecretRefSyntax` warning event on the instance. Even on v4.5.2, the following still abort with `RemovedSecretRefSyntax`: a Secret in another namespace, the two-part `<secret>/<key>` form (it was resolved in the operator's namespace, not the instance's), and malformed values. The deprecated form is planned for removal in 4.6. v4.5.1 accepts none of these forms; migrate to `valueFrom.secretKeyRef` as shown in [Manage users](how_to/manage_users.mdx).
 - **Secret-backed passwords now reach the server through an environment variable.** With `valueFrom.secretKeyRef` the server reads the value from an environment variable (`from_env` in the generated `users.d` file) instead of from the ConfigMap, so changing the Secret takes effect only after the pods restart. See [Change a password](how_to/manage_users.mdx#change-a-password).
 - **Check before you upgrade from v4.4.x or earlier.** List every instance and template that still uses the removed syntax:
 
