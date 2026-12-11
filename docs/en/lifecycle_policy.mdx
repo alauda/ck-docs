@@ -14,10 +14,10 @@ This page states the release and maintenance scope of **Alauda Data Services Ana
 
 | Release | Upstream engine | ClickHouse Keeper | Operator base | Bundle version | Stage | Architectures |
 | --- | --- | --- | --- | --- | --- | --- |
-| 4.5 | ClickHouse® 26.8.39.19 (26.8 LTS series) | 26.8.39.19, from the server image | 0.27.4 | `v4.5.1` | GA | amd64, arm64 |
+| 4.5 | ClickHouse® 26.8.39.19 (26.8 LTS series) | 26.8.39.19, from the server image | 0.27.4 | `v4.5.2` | GA | amd64, arm64 |
 | 4.4 | ClickHouse® 25.8.33.6 (25.8 LTS series) | Not managed by the operator | 0.20.0 | `v4.4.0` | GA | amd64, arm64 |
 
-The engine and Keeper versions are the ones shipped and tested with each bundle. `ClickHouseKeeperInstallation` quorums run Keeper from the server image, so their version follows the server version. Starting with v4.5.2 (planned, not yet released), the operator's ClusterServiceVersion will also publish these versions as the annotations `upstream-operator-version`, `clickhouse-server-version` and `clickhouse-keeper-version`. On v4.5.2 or later, read them with:
+The engine and Keeper versions are the ones shipped and tested with each bundle. `ClickHouseKeeperInstallation` quorums run Keeper from the server image, so their version follows the server version. Starting with v4.5.2, the operator's ClusterServiceVersion also publishes these versions as the annotations `upstream-operator-version`, `clickhouse-server-version` and `clickhouse-keeper-version`. Read them with:
 
 ```bash
 kubectl -n operators get csv -l operators.coreos.com/clickhouse-operator.operators \
@@ -30,10 +30,10 @@ Images shipped with the 4.5 bundle:
 
 | Component | Image |
 | --- | --- |
-| Operator | `eco-oss/clickhouse-group/clickhouse-operator:v4.5.1` |
-| Server | `eco-oss/clickhouse-group/clickhouse-server:v26.8.39.19-780010d9` |
-| Metrics exporter | `eco-oss/clickhouse-group/clickhouse-exporter:v4.5.1` |
-| Log helper | `eco-oss/clickhouse-group/3rdparty/alpine:3.23.3-alauda-202611190220-780010d9` |
+| Operator | `eco-oss/clickhouse-group/clickhouse-operator:v4.5.2` |
+| Server | `eco-oss/clickhouse-group/clickhouse-server:v26.8.39.19-ce67c2f6` |
+| Metrics exporter | `eco-oss/clickhouse-group/clickhouse-exporter:v4.5.2` |
+| Log helper | `eco-oss/clickhouse-group/3rdparty/alpine:3.23.3-alauda-202612090221-ce67c2f6` |
 
 ## Release policy
 

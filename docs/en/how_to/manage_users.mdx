@@ -74,7 +74,7 @@ The manifest then sets `app/password_sha256_hex` from the Secret instead of writ
 The Secret must be in the instance's namespace; `secretKeyRef` has no namespace field. The operator does not read the Secret: the pods receive the hash as an environment variable, and the generated `users.d` file only refers to that variable. Changing the Secret therefore needs a pod restart; see "Change a password" below.
 
 :::warning
-Do not use the older `app/k8s_secret_password_sha256_hex: <namespace>/<secret>/<key>` form. It was removed in v4.5.1, where an instance using it stops reconciling with `RemovedSecretRefSyntax`. A compatibility mode planned for v4.5.2 (not yet released) accepts it again only when `<namespace>` is the instance's own namespace, as a deprecated form planned for removal in 4.6. Migrate to `valueFrom.secretKeyRef` rather than waiting for it.
+Do not use the older `app/k8s_secret_password_sha256_hex: <namespace>/<secret>/<key>` form. It was removed in v4.5.1, where an instance using it stops reconciling with `RemovedSecretRefSyntax`. A compatibility mode introduced in v4.5.2 accepts it again only when `<namespace>` is the instance's own namespace, as a deprecated form planned for removal in 4.6. Migrate to `valueFrom.secretKeyRef` rather than relying on it.
 :::
 
 ## Step 3: declare the account
