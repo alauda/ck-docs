@@ -7,6 +7,30 @@ i18n:
 
 # Release Notes
 
+## v4.5.3
+
+### New and Optimized Features
+
+- **Automatic operator credential rotation (`init-credentials`).** On startup, the `init-credentials` init container (`clickhouse-operator --init-credentials`) ensures the `clickhouse-operator` Secret exists with a randomly generated 32-byte URL-safe password, automatically rotating any empty password or legacy default password (`clickhouse_operator_password`). Both the operator and the metrics exporter reject empty or legacy default credentials at startup unless explicitly opted out via `security.auth.allowDefaultOperatorPassword: "yes"` in `ClickHouseOperatorConfiguration`.
+- **Strict operator Pod IP allowlist (`OPERATOR_POD_IP` / `OPERATOR_POD_IPS`).** The operator's internal ClickHouse® account (`clickhouse_operator`) overwrites any inherited `networks/ip` setting and strips `networks/host_regexp` and `networks/host` so connections are accepted only from the active operator Pod's IP address(es) (`status.podIPs` on dual-stack clusters, falling back to `status.podIP`, or loopback `127.0.0.1` / `::1` if unavailable).
+- **Locked-down `default` user.** Unless an instance declares explicit authentication on `default` (for example `password_sha256_hex` or `valueFrom.secretKeyRef`) or the operator enables `security.auth.allowPasswordlessDefault: "yes"`, the operator assigns `default` a unique per-instance SHA-256 password, limits its network allowlist to `::1` and `127.0.0.1` (removing `host_regexp` and `host`), and restricts its privileges to `GRANT SHOW ON system.one`. Client connections must authenticate with an explicitly declared user account.
+- **Automatic interserver cluster `<secret>` for multi-host clusters.** For any cluster with more than one host (`shardsCount * replicasCount > 1`) that omits `spec.configuration.clusters[].secret`, the operator now enables `secret.auto: "yes"` by default (backed by added `secrets: create` RBAC permission), preventing inter-node distributed queries from falling back to `default`. You can still supply an explicit `secret.valueFrom.secretKeyRef` per cluster or disable automatic generation via `security.auth.autoClusterSecret: "no"`.
+- **Outbound table-function SSRF and `SOURCES` grant restrictions.** The operator ships `01-clickhouse-07-remote-url-allow-hosts-no_restart.xml` containing an empty `<remote_url_allow_hosts/>` (blocking `url()` and `remote()` outbound requests by default; hot-reloads without restarting ClickHouse®). In addition, the operator applies explicit XML `<grants>` to the operator account and declared users that omit `SOURCES` (`URL`, `FILE`, `REMOTE`, `S3`) privileges unless the user already specifies explicit `grants`, `access_management`, `named_collection_control`, `show_named_collections*`, or `allow_databases`/`deny_databases`/`databases`. Workloads that require outbound table functions can allow specific hosts in `<remote_url_allow_hosts>` via `spec.configuration.files` or `settings` and grant the required `SOURCES` privileges in `grants/query` (or opt out operator-wide with `security.auth.restrictTableFunctions: "no"`).
+- **Operand and runtime security updates.** Default server and log-helper operand images are updated to `clickhouse-server:v26.8.39.19-e65aadcb` (AlmaLinux 10.3 Minimal) and `3rdparty/alpine:3.23.3-alauda-202612240220-e65aadcb`. The operator and metrics exporter are rebuilt on updated `alpine:3.23.3`.
+
+### Platform Compatibility
+
+| Release | Bundle version | Supported ACP versions | Architectures |
+| --- | --- | --- | --- |
+| 4.5 | `v4.5.3` | ACP 4.4, ACP 4.5 | amd64, arm64 |
+
+See [Lifecycle Policy](lifecycle_policy.mdx) for full support windows and shipped image tags.
+
+### Upgrade Notes
+
+- **Upgrading to v4.5.3.** On operator upgrade, `init-credentials` rotates `Secret/clickhouse-operator` if it still carries the legacy default password, and the operator hot-reloads `users.d` and `01-clickhouse-07-remote-url-allow-hosts-no_restart.xml`. Instances whose pod templates do not pin an explicit server image roll once to `clickhouse-server:v26.8.39.19-e65aadcb`; multi-host clusters without an explicit `clusters[].secret` also receive the auto-generated `CLICKHOUSE_INTERNODE_CLUSTER_SECRET` environment variable, triggering a rolling update.
+- **Client authentication and table-function compatibility.** Automation or diagnostic commands that previously ran `clickhouse-client` without credentials as `default` must switch to a declared user (`-u <user> --password '<password>'`). Workloads using `url()`, `remote()`, `s3()`, or `file()` table functions must explicitly allow target hosts and grant `SOURCES` privileges. See [Upgrade](upgrade.mdx#upgrade-to-v453-security-hardening) for migration steps and temporary compatibility switches.
+
 ## v4.5.2
 
 ### New and Optimized Features
