@@ -25,15 +25,38 @@ kubectl -n operators get installplan
 kubectl -n operators patch installplan <installplan-name> --type merge -p '{"spec":{"approved":true}}'
 ```
 
-## Upgrade from v4.4.x to v4.5.2 \{#upgrade-from-v44x-to-v450\}
+## Upgrade to v4.5.3 (Security Hardening) \{#upgrade-to-v453-security-hardening\}
 
-v4.5.2 (and 4.5.x on the 0.27.4 base) moves the operator to a new upstream base (Altinity clickhouse-operator 0.27.4; v4.4.x was built on 0.20.0), updates the default ClickHouse® server image from `25.8.33.6` (25.8 LTS) to `26.8.39.19` (26.8 LTS), and adds the `ClickHouseKeeperInstallation` resource. What to expect:
+`v4.5.3` hardens operator credentials, the `default` ClickHouse® user, interserver cluster authentication, and outbound table functions by default. Review these behavioral changes before upgrading from `v4.4.x` or earlier `v4.5.x` releases:
+
+- **Operator credentials auto-rotate via `init-credentials`.** When the `v4.5.3` operator Pod starts, its `init-credentials` init container checks `Secret/clickhouse-operator` in the operator namespace and replaces any empty or legacy default password (`clickhouse_operator_password`) with a newly generated 32-byte random password. The operator then updates `users.d` on every managed instance (hot-reload, no server restart). Both `clickhouse-operator` and `clickhouse-exporter` refuse to start with an empty or legacy default password.
+- **Operator access restricted to active operator Pod IP(s).** The operator overwrites `networks/ip` for `clickhouse_operator` with the active Pod's `OPERATOR_POD_IPS` / `OPERATOR_POD_IP` and removes `networks/host_regexp` and `networks/host`.
+- **Passwordless `default` user is locked down.** Unless a `ClickHouseInstallation` declares explicit authentication on `default`, the operator sets a unique per-instance random `password_sha256_hex` on `default`, restricts its networks to `::1` and `127.0.0.1` without `host_regexp`, and limits its privileges to `GRANT SHOW ON system.one`. Scripts or clients that previously ran `clickhouse-client` without `-u` / `--password` must switch to an explicitly declared user account (see [Manage users](how_to/manage_users.mdx)). Health probes use unauthenticated `GET /ping` and are unaffected.
+- **Automatic cluster `<secret>` on multi-host clusters.** For any cluster with more than one host (`shardsCount * replicasCount > 1`) that has no `spec.configuration.clusters[].secret`, the operator now enables `secret.auto: "yes"`, creating the cluster secret and injecting `CLICKHOUSE_INTERNODE_CLUSTER_SECRET` into the StatefulSet Pods. Because that adds an environment variable to the StatefulSet, existing multi-host instances without an explicit cluster secret perform a one-time rolling update during reconciliation.
+- **Outbound table functions (`url()`, `remote()`, `s3()`, `file()`) restricted by default.** The operator ships `01-clickhouse-07-remote-url-allow-hosts-no_restart.xml` with an empty `<remote_url_allow_hosts/>` (hot-reloaded without restarting ClickHouse®) and assigns explicit `<grants>` to declared users that omit `SOURCES` (`URL`, `FILE`, `REMOTE`, `S3`) privileges unless the user defines explicit `grants` or legacy access-control fields (`access_management`, `named_collection_control`, `show_named_collections*`, `allow_databases`, `deny_databases`, `databases`).
+  - To allow outbound URLs or remote hosts on a specific instance, declare a `files` override (for example `config.d/02-remote-url-allow-hosts.xml`) containing `<remote_url_allow_hosts>` entries and add the required `GRANT READ ON URL/REMOTE/S3/FILE` and `GRANT CREATE TEMPORARY TABLE ON *.*` entries to the user's `grants/query`.
+- **Temporary operator-wide compatibility switches.** If you need a transitional window during upgrade while migrating legacy clients or workloads, you can temporarily relax individual defaults in `ClickHouseOperatorConfiguration` under `spec.configuration.security.auth`:
+
+```yaml
+spec:
+  configuration:
+    security:
+      auth:
+        allowDefaultOperatorPassword: "no"  # default: "no"
+        allowPasswordlessDefault: "no"      # default: "no"
+        restrictTableFunctions: "yes"       # default: "yes"
+        autoClusterSecret: "yes"            # default: "yes"
+```
+
+## Upgrade from v4.4.x to v4.5.3 \{#upgrade-from-v44x-to-v450\}
+
+v4.5.3 (and 4.5.x on the 0.27.4 base) moves the operator to a new upstream base (Altinity clickhouse-operator 0.27.4; v4.4.x was built on 0.20.0), updates the default ClickHouse® server image from `25.8.33.6` (25.8 LTS) to `26.8.39.19` (26.8 LTS), and adds the `ClickHouseKeeperInstallation` resource. What to expect:
 
 - **Default server image moves to 26.8.39.19.** Instances whose pod templates omit a container
   `image` roll to the new default `26.8.39.19` image automatically when the operator updates their
   StatefulSets. Instances that pin an explicit `25.8.x` server image in `spec.templates.podTemplates`
-  keep that image until you update `image` to the `<registry>/eco-oss/clickhouse-group/clickhouse-server:v26.8.39.19-ce67c2f6`
-  tag configured in the v4.5.2 operator Deployment's `CK_SERVER_IMAGE` environment variable.
+  keep that image until you update `image` to the `<registry>/eco-oss/clickhouse-group/clickhouse-server:v26.8.39.19-e65aadcb`
+  tag configured in the v4.5.3 operator Deployment's `CK_SERVER_IMAGE` environment variable.
 
 - **One rolling restart of every instance.** The new operator renders the ClickHouse® host
   configuration and StatefulSets differently from the old one, so after the upgrade it updates each

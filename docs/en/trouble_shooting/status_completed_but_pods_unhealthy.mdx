@@ -93,7 +93,8 @@ Two operator defaults are worth knowing when a reconcile looks stuck:
 ```bash
 kubectl -n <namespace> get statefulset -l clickhouse.altinity.com/chi=<instance> \
   -o custom-columns=NAME:.metadata.name,DESIRED:.spec.replicas,READY:.status.readyReplicas
-kubectl -n <namespace> exec <pod> -c clickhouse -- clickhouse-client -q "SELECT 1"
+kubectl -n <namespace> exec <pod> -c clickhouse -- \
+  clickhouse-client -u <user> --password '<password>' -q "SELECT 1"
 ```
 
 ---
