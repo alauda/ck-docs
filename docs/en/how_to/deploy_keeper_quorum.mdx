@@ -163,7 +163,7 @@ It returns a short list of names, such as `clickhouse` and `keeper`. If it retur
 
 ## Day-to-day operation
 
-- **Change the size through the resource, never with `kubectl scale`.** The operator owns the member StatefulSets and the member list in the Keeper configuration. Scaling a StatefulSet by hand produces a member the others do not know about.
+- **Change the size through the resource, never with `kubectl scale`.** The operator owns the member StatefulSets and the member list in the Keeper configuration. Scaling a StatefulSet by hand produces a member the others do not know about. See [Scale a cluster](./scale_cluster.mdx) for the step-by-step Keeper scaling procedure.
 - **Never delete the data volumes.** Deleting the `ClickHouseKeeperInstallation` removes its pods; deleting the volume claims as well deletes the coordination data, after which every replicated table that used this quorum becomes read-only until its replicas are registered again. Treat the Keeper volumes as part of the database.
 - **Losing one member is fine; losing two is an outage.** With one member left the quorum stops serving. Replicas then go read-only (`is_readonly = 1` in `system.replicas`) and inserts into replicated tables fail with `TABLE_IS_READ_ONLY`. Service resumes by itself as soon as a second member is back.
 

@@ -4,7 +4,7 @@ weight: 6
 
 # Expand storage
 
-When a data volume is filling up, grow it by raising the size in the instance's volume claim template. The operator resizes each PersistentVolumeClaim (PVC) and rolls the change through the instance one host at a time.
+When a data volume is filling up, grow it by raising the size in the instance's volume claim template. The operator resizes each PersistentVolumeClaim (PVC) and rolls the change through the instance one host at a time. The same procedure applies to `ClickHouseKeeperInstallation` (CHK) volumes, where the operator preserves Raft quorum while rolling members.
 
 Two things to know before you start:
 
@@ -107,25 +107,25 @@ The reason is only in the operator log:
 
 ```bash
 kubectl -n <operator-namespace> logs deploy/clickhouse-operator -c clickhouse-operator \
-  | grep 'unable to Update PVC'
+  | grep -E 'unable to Update PVC|value cannot be decreased'
 ```
 
 | Message contains | Cause | What to do |
 | --- | --- | --- |
 | `only dynamically provisioned pvc can be resized and the storageclass that provisions the pvc must support resize` | The StorageClass does not allow expansion. | Set the size in the instance back to the current capacity. Then ask your platform administrator whether expansion can be enabled on the StorageClass. That depends on the CSI driver behind it. |
-| `field can not be less than status.capacity` | The new size is smaller than the volume already is. | Set the size back to the current capacity. Volumes cannot be shrunk. |
+| `PVC storage was increased externally to greater value and value cannot be decreased, using greater value` (v4.5+) or `field can not be less than status.capacity` (v4.4) | The template size is smaller than the volume already is. | Set the size back to the current capacity. Volumes cannot be shrunk. |
 
-Setting the size back causes one more rolling restart of every host, because the StatefulSets are recreated again. Until you do, the operator logs the same error on every reconcile, and any host added later is created from the template with a size that does not match the others.
+Setting the size back causes one more rolling restart of every host, because the StatefulSets are recreated again. Until you do, any host added later is created from the template with a size that does not match the others (and on v4.4 the operator logs the error on every reconcile).
 
 ## Do not resize the PVC directly
 
-Change the size in the instance, not on the PVC. On every reconcile, the operator sets each PVC's request to the size in its template. If you enlarge a PVC by hand:
+Change the size in the instance, not on the PVC. If you enlarge a PVC by hand:
 
 - the volume does grow, without a restart;
-- the next reconcile tries to set it back to the smaller template size, which Kubernetes refuses. That logs `field can not be less than status.capacity` on every reconcile from then on;
-- hosts added later get the old, smaller size.
+- on v4.5+, the operator preserves the larger PVC request and logs `PVC storage was increased externally to greater value and value cannot be decreased, using greater value` (on v4.4, each reconcile attempts to set the PVC back to the smaller template size and logs `field can not be less than status.capacity`);
+- hosts added later get the old, smaller template size.
 
-If a PVC has already been resized by hand, raise the template to the same size. That costs one rolling restart, after which the errors stop.
+If a PVC has already been resized by hand, raise the template to match the current PVC size. That costs one rolling restart, after which the template and volumes stay in sync.
 
 ---
 
