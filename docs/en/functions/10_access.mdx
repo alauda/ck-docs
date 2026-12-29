@@ -66,11 +66,11 @@ curl "http://clickhouse-<instance>.<namespace>.svc.cluster.local:8123/" \
   -u "<user>:<password>" --data-binary "SELECT version()"
 ```
 
-Targeting one specific host, for example to inspect a single replica:
+Targeting one specific host, for example to inspect a single replica, using an explicitly declared account:
 
 ```bash
 kubectl -n <namespace> exec chi-<instance>-<cluster>-0-0-0 -c clickhouse -- \
-  clickhouse-client -q "SELECT hostName(), uptime()"
+  clickhouse-client -u <user> --password '<password>' -q "SELECT hostName(), uptime()"
 ```
 
 ## Users
@@ -118,19 +118,19 @@ Produce a password hash with:
 printf '%s' '<password>' | sha256sum | cut -d' ' -f1
 ```
 
-### The `default` user is restricted on purpose
+### The `default` user is locked down on purpose
 
-The shipped operator defaults give the `default` user the `default` profile, the `default` quota, and a network allow-list of `::1` and `127.0.0.1` only. It is therefore not usable from other pods. Declare your own user rather than loosening `default`.
+Starting in `v4.5.3`, unless you declare explicit authentication on `default`, the operator locks the `default` user with a unique per-instance SHA-256 password, restricts its network allow-list to `::1` and `127.0.0.1` (without `networks/host_regexp` or `networks/host`), and limits its privileges to `GRANT SHOW ON system.one`. Declare your own user rather than loosening `default`.
 
-The operator also adds a host regular expression to every account, matching the names of the instance's own pods. It is an extra allowance, not a second restriction: ClickHouse admits a connection that matches any entry under `networks`. It never blocks a connection that `networks/ip` allows, so restrict access by narrowing `networks/ip`.
+For other accounts declared in `spec.configuration.users`, the operator also adds a host regular expression matching the names of the instance's own pods. It is an extra allowance, not a second restriction: ClickHouse admits a connection that matches any entry under `networks`. It never blocks a connection that `networks/ip` allows, so restrict access by narrowing `networks/ip`.
 
 ### The operator's own account
 
-The operator connects to each server to read metrics, maintain schema and drop DNS caches. It uses its own account, whose credentials it reads from a Secret named in the operator configuration, over the HTTP port with short connect and query timeouts. Do not remove or repurpose that account: without it, schema propagation and metrics collection stop.
+The operator connects to each server to read metrics, maintain schema and drop DNS caches. It uses its own account (`clickhouse_operator`), whose credentials are stored in `Secret/clickhouse-operator` in the operator namespace. Starting in `v4.5.3`, an `init-credentials` init container automatically creates the Secret with a random 32-byte password or rotates any empty/legacy default password on startup, and the operator restricts `clickhouse_operator`'s `networks/ip` strictly to the active operator Pod's IP address(es) (`OPERATOR_POD_IPS` / `OPERATOR_POD_IP`). Do not remove or repurpose that account: without it, schema propagation and metrics collection stop.
 
 ## Cluster shared secret
 
-Interserver communication inside a cluster can be authenticated with a shared secret, declared per cluster:
+Interserver communication inside a cluster is authenticated with a shared secret, declared per cluster:
 
 ```yaml
 spec:
@@ -147,11 +147,15 @@ spec:
           replicasCount: 2
 ```
 
-Create the Secret before the instance, in the same namespace, with any random value under the named key. The alternatives are `value`, which puts the secret into the instance manifest in plain text, and `auto: "yes"`, which asks the operator to generate and store the value itself.
+Create the Secret before the instance, in the same namespace, with any random value under the named key. The alternatives are `value`, which puts the secret into the instance manifest in plain text, and `auto: "yes"`, which asks the operator to generate and store the Secret itself.
 
-:::warning
-Do not use `auto: "yes"` on ACP. The operator's role grants only `get` and `list` on Secrets, so it cannot create the generated Secret; the pods then wait forever in `CreateContainerConfigError` with `secret "<instance>-<cluster>-auto-secret" not found`. Use `secretKeyRef`.
-:::
+Starting in `v4.5.3`, the operator's Role includes `secrets: create` and enables `auto: "yes"` by default for any multi-host cluster (`shardsCount * replicasCount > 1`) that omits `spec.configuration.clusters[].secret`, so inter-node queries do not fall back to the `default` user. You can still configure `secret.valueFrom.secretKeyRef` explicitly or disable automatic generation via `security.auth.autoClusterSecret: "no"` in `ClickHouseOperatorConfiguration`.
+
+## Outbound table functions and `SOURCES` grants
+
+Starting in `v4.5.3`, the operator blocks outbound table-function requests (`url()`, `remote()`) by default by shipping `01-clickhouse-07-remote-url-allow-hosts-no_restart.xml` with an empty `<remote_url_allow_hosts/>` (hot-reloaded without restarting ClickHouse®). In addition, declared users receive explicit `<grants>` that omit `SOURCES` (`URL`, `FILE`, `REMOTE`, `S3`) privileges unless the user defines explicit `grants` or legacy XML access-control keys (`access_management`, `named_collection_control`, `show_named_collections*`, `allow_databases`, `deny_databases`, `databases`).
+
+To permit a specific outbound host for an instance, supply a `spec.configuration.files` override (such as `config.d/02-remote-url-allow-hosts.xml`) listing allowed `<host>` or `<host_regexp>` entries under `<remote_url_allow_hosts>`, and grant the required `SOURCES` privileges (for example `GRANT READ ON URL`, `GRANT CREATE TEMPORARY TABLE ON *.*`) under the user's `grants/query`.
 
 ## Files
 

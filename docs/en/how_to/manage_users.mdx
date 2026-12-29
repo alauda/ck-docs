@@ -22,7 +22,7 @@ Plan for about ten minutes. Changing a password, adding privileges and removing 
 - **The manifest is the source.** Accounts, profiles and quotas are written under `spec.configuration` of the `ClickHouseInstallation`. The operator turns that block into a configuration file, `users.d/chop-generated-users.xml`, puts it into a ConfigMap named `chi-<instance>-common-usersd`, and mounts that ConfigMap into every pod of the instance.
 - **No restart.** The database server watches its `users.d` directory and reloads it when the file changes. The pods are not restarted when you change accounts; the StatefulSets do not change, so the operator leaves them alone. Expect the new content to be live within about a minute, which is how long Kubernetes takes to refresh a mounted ConfigMap.
 - **The key syntax is a path.** A key such as `app/networks/ip` means: the account `app`, element `networks`, element `ip` inside it. Everything before the first `/` names the account, profile or quota. A list value produces one element per item.
-- **Two accounts are already there.** `default` exists but may only connect from inside its own pod, on purpose. `clickhouse_operator` is the operator's own account; it reads metrics and copies schema to new replicas. Leave both alone. [Access the instance](../functions/10_access.mdx) explains them.
+- **Two accounts are already there.** Starting in `v4.5.3`, `default` is locked with a per-instance random SHA-256 password, restricted to `::1` / `127.0.0.1` only, and limited to `GRANT SHOW ON system.one`. `clickhouse_operator` is the operator's own account, backed by a randomly generated Secret (`init-credentials`) and restricted to the active operator Pod IP(s); it reads metrics and copies schema to new replicas. Leave both alone. [Access the instance](../functions/10_access.mdx) explains them.
 
 ## Prerequisites
 
@@ -190,6 +190,8 @@ Add a line to its `grants/query` list and apply the manifest:
 ```
 
 Any `GRANT` the database understands is accepted, including `GRANT CLUSTER ON *.*` for `ON CLUSTER` statements and `GRANT <role>` for a role created with SQL. An error at reload time appears in the server log, not at apply time, so after a change run a query that needs the new privilege, as the account.
+
+Starting in `v4.5.3`, accounts that do not set `grants/query` (or legacy XML keys such as `access_management`, `named_collection_control`, `show_named_collections*`, `allow_databases`, `deny_databases`, or `databases`) receive default `<grants>` covering ordinary SQL operations (`SELECT`, `INSERT`, `ALTER`, `CREATE`, `DROP`, `TRUNCATE`, `OPTIMIZE`, `SHOW`, `DICTGET`, `CLUSTER`, `SYSTEM`, `CREATE TEMPORARY TABLE`) while omitting `SOURCES` (`URL`, `FILE`, `REMOTE`, `S3`). Do not combine `grants/query` with `access_management` or `allow_databases` on the same XML user; ClickHouse® rejects that combination with `BAD_ARGUMENTS` (code 36).
 
 ## Remove an account
 

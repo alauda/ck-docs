@@ -16,7 +16,8 @@ Two things to know before you start:
 Ask ClickHouse directly. Run this on each host:
 
 ```bash
-kubectl -n <namespace> exec <pod> -c clickhouse -- clickhouse-client -q "
+kubectl -n <namespace> exec <pod> -c clickhouse -- \
+  clickhouse-client -u <user> --password '<password>' -q "
   SELECT name, path,
          formatReadableSize(free_space)  AS free,
          formatReadableSize(total_space) AS total,

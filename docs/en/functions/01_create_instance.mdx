@@ -156,8 +156,10 @@ Check pods and StatefulSets, not just the resource status:
 kubectl -n <namespace> get chi e1-demo
 kubectl -n <namespace> get statefulset,pod -l clickhouse.altinity.com/chi=e1-demo
 kubectl -n <namespace> exec chi-e1-demo-main-0-0-0 -c clickhouse -- \
-  clickhouse-client -q "SELECT 1"
+  clickhouse-client -u <user> --password '<password>' -q "SELECT 1"
 ```
+
+Starting in `v4.5.3`, the `default` user is locked down with a random per-instance password, so authenticate with an explicitly declared user from `spec.configuration.users` (see [Manage users](../how_to/manage_users.mdx)).
 
 The instance is healthy when every StatefulSet reports `ReadyReplicas` equal to its desired replica count — that is precisely the readiness test the operator itself uses. See [Instance reports Completed while pods are unhealthy](../trouble_shooting/status_completed_but_pods_unhealthy.mdx) for why the status field alone is not sufficient on older releases.
 
