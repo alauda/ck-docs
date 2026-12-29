@@ -179,7 +179,7 @@ spec:
 
 ## Scaling
 
-Raise `replicasCount` to add a replica to every shard, or `shardsCount` to add shards. The operator reconciles hosts one at a time: it excludes a host from the cluster, applies changes, waits for it to be ready, then includes it again. Adding a shard does not redistribute existing data; plan that separately.
+Raise `replicasCount` to add a replica to every shard, or `shardsCount` to add shards. The operator reconciles hosts one at a time: it excludes a host from the cluster, applies changes, waits for it to be ready, then includes it again. Adding a shard does not redistribute existing data; plan that separately. For the full scale-out and scale-in procedure (including PVC reclaim behavior and Keeper quorum scaling), see [Scale a cluster](./scale_cluster.mdx).
 
 ## Verify replication is healthy
 

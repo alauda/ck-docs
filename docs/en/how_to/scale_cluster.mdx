@@ -1,0 +1,164 @@
+---
+weight: 7
+---
+
+# Scale a cluster
+
+Scale ClickHouse instances and Keeper quorums by editing the Custom Resource (`ClickHouseInstallation` or `ClickHouseKeeperInstallation`). Never run `kubectl scale` on a StatefulSet.
+
+In this operator, every host is its own StatefulSet holding exactly one pod (`shardsCount × replicasCount` StatefulSets for ClickHouse, `replicasCount` StatefulSets for Keeper). Scaling through the Custom Resource lets the operator create or remove the host StatefulSets, rewrite cluster topology configuration (`remote_servers` or Keeper `raft_configuration`) on every member, propagate schemas to new ClickHouse hosts, and clean up coordination entries when hosts are removed.
+
+## Scale ClickHouse nodes (`ClickHouseInstallation`)
+
+### Choose replicas vs. shards
+
+| Goal | Field to change | What changes |
+| --- | --- | --- |
+| **High availability and read scaling** | `replicasCount` | Adds or removes replicas on **every** shard. Existing `Replicated*MergeTree` tables sync automatically to new replicas. Requires a coordination quorum (`zookeeper.keeper` or `zookeeper.nodes`). |
+| **Write throughput and storage capacity** | `shardsCount` | Adds or removes shards. New writes through `Distributed` tables route across the updated shard set, **but existing data is not redistributed** onto new shards. |
+
+### Before you start
+
+1. **Confirm coordination is configured before adding replicas.** Setting `replicasCount > 1` only replicates `Replicated*MergeTree` tables when the instance points to a Keeper quorum (`spec.configuration.zookeeper.keeper` or `zookeeper.nodes`). See [Deploy a Keeper quorum](./deploy_keeper_quorum.mdx) and [Configure a replicated cluster](./configure_replicated_cluster.mdx).
+2. **Check node and storage capacity.** Each added host creates a new pod and PVC(s). If your pod template uses required pod anti-affinity across nodes, verify that enough schedulable nodes exist; otherwise new pods remain `Pending`.
+3. **Note the 1-host to multi-host transition (`v4.5.3+`).** Growing an instance from `1 × 1` to more than one host enables automatic inter-node cluster secret generation (`secret.auto: "yes"`) if `spec.configuration.clusters[].secret` is unset. Injecting that secret triggers a one-time rolling restart of the existing host.
+
+### Scale out (add replicas or shards)
+
+Raise `shardsCount` and/or `replicasCount` under `spec.configuration.clusters[].layout`:
+
+```yaml
+spec:
+  configuration:
+    clusters:
+      - name: main
+        layout:
+          shardsCount: 2    # increase to add shards
+          replicasCount: 2  # increase to add a replica to every shard
+```
+
+Apply the manifest, or edit the live object with `kubectl -n <namespace> edit chi <instance>`.
+
+Watch the rollout until the instance returns to `Completed`:
+
+```bash
+kubectl -n <namespace> get chi <instance> -w
+
+kubectl -n <namespace> get pods -l clickhouse.altinity.com/chi=<instance> -o wide
+```
+
+The operator updates cluster configuration across existing hosts and brings new hosts online one at a time.
+
+#### What happens automatically — and what does not
+
+- **Table schemas are propagated automatically.** On each new host, the operator reads existing schemas from peer hosts and runs `CREATE ... IF NOT EXISTS` for replicated tables, views, and distributed tables. This behavior is controlled by `spec.configuration.clusters[].schemaPolicy` (`replica: All | None`, `shard: All | DistributedTablesOnly | None`; both default to `All`).
+- **Replica data syncs automatically.** Once a new replica joins a shard, ClickHouse fetches existing parts for `Replicated*MergeTree` tables from healthy replicas of that shard. Wait for `queue_size` and `absolute_delay` to drop to `0` before routing production reads to the new host.
+- **Existing shard data is not rebalanced.** Adding a shard does not move data off older shards. New rows inserted through `Distributed` tables spread across all shards; resharding historical data must be done separately (for example, by copying into a new table or using `clickhouse-copier` / `INSERT ... SELECT`).
+- **SQL-created users are not copied.** Accounts created with `CREATE USER` are not propagated to new hosts. Declare users in the `ClickHouseInstallation` manifest, or re-run the user DDL on the new hosts. See [Manage users](./manage_users.mdx).
+
+### Scale in (remove replicas or shards)
+
+:::warning
+**Reducing `shardsCount` deletes all data stored exclusively on the removed shard(s).** Migrate or back up the data on the highest-indexed shard(s) before lowering `shardsCount`.
+:::
+
+Before lowering `replicasCount` or `shardsCount`:
+
+1. **Check which hosts will be removed.** The operator always removes the highest-indexed replicas (when lowering `replicasCount`) or highest-indexed shards (when lowering `shardsCount`).
+2. **Ensure remaining replicas are caught up** before removing a replica (`is_readonly = 0`, `absolute_delay = 0`, `queue_size = 0` in `system.replicas`).
+3. **Check `reclaimPolicy` on your volume claim templates.** By default, `reclaimPolicy` is `Delete`, so the operator deletes the PVCs belonging to removed hosts. If you set `reclaimPolicy: Retain` on a template (or under `spec.defaults.storageManagement.reclaimPolicy`), those PVCs stay behind after scale-in. Delete retained PVCs manually if you no longer need them; otherwise, scaling back up later reattaches the old data volumes.
+
+Lower `replicasCount` or `shardsCount` in the `ClickHouseInstallation` and apply. During scale-in, the operator:
+
+1. updates `remote_servers` so surviving hosts stop routing queries to the departing hosts;
+2. drops the removed replicas' metadata from Keeper (`SYSTEM DROP REPLICA`);
+3. scales the departing StatefulSets down and deletes them (and deletes their PVCs unless `reclaimPolicy: Retain` is set).
+
+If reconciliation is deferred because a host failed to reconcile, host cleanup and Keeper replica removal are postponed until the next clean reconcile pass; check `kubectl -n <namespace> describe chi <instance>` for events.
+
+### Verify ClickHouse scaling
+
+Run these checks inside any ClickHouse pod after `chi` status reaches `Completed`:
+
+```bash
+kubectl -n <namespace> exec <pod> -c clickhouse -- \
+  clickhouse-client -u <user> --password '<password>' -q "
+  SELECT cluster, shard_num, replica_num, host_name
+  FROM system.clusters
+  WHERE cluster = '<cluster>'
+  ORDER BY shard_num, replica_num"
+
+kubectl -n <namespace> exec <pod> -c clickhouse -- \
+  clickhouse-client -u <user> --password '<password>' -q "
+  SELECT database, table, is_readonly, absolute_delay, queue_size
+  FROM system.replicas
+  ORDER BY absolute_delay DESC"
+```
+
+Confirm that:
+
+- `system.clusters` lists the exact expected `(shard_num, replica_num)` layout;
+- every replicated table reports `is_readonly = 0` and `absolute_delay` / `queue_size` converging to `0` on all hosts.
+
+---
+
+## Scale a Keeper quorum (`ClickHouseKeeperInstallation`)
+
+Always keep the number of Keeper members **odd** (`1`, `3`, or `5`). Even counts add no fault tolerance and increase the risk of split votes.
+
+### Before you start
+
+1. **Verify the current quorum is completely healthy.** For ensembles of 3 or more members, the operator enforces a Raft quorum safety gate and defers rolling updates if disrupting a member would drop the ensemble below majority. Confirm every pod is `Ready` and `mntr` reports one leader and `N - 1` synced followers (see [Deploy a Keeper quorum](./deploy_keeper_quorum.mdx)).
+2. **Check node count for anti-affinity.** If your Keeper pod template uses required pod anti-affinity across nodes (as recommended for HA), scaling from `3` to `5` requires at least 5 eligible nodes.
+
+### Change `replicasCount`
+
+Update `spec.configuration.clusters[].layout.replicasCount` in the `ClickHouseKeeperInstallation` CR:
+
+```yaml
+spec:
+  configuration:
+    clusters:
+      - name: default
+        layout:
+          replicasCount: 5  # keep odd: 1, 3, or 5
+```
+
+Apply the manifest (or run `kubectl -n <quorum-namespace> edit chk <chk-name>`) and watch the rollout:
+
+```bash
+kubectl -n <quorum-namespace> get chk <chk-name> -w
+kubectl -n <quorum-namespace> get pods -l clickhouse-keeper.altinity.com/chk=<chk-name> -o wide
+```
+
+**What to expect during Keeper scaling:**
+
+- Keeper uses static Raft membership (`enable_reconfiguration` is disabled). Publishing the updated `raft_configuration` ConfigMap does not admit new members on its own; the operator rolls existing members onto the new configuration one at a time while preserving Raft quorum.
+- The operator pauses briefly for Raft membership to settle (~30 seconds on scale-out, ~120 seconds on scale-in before removing departing members), so scaling a Keeper quorum takes several minutes.
+- Any `ClickHouseInstallation` referencing this quorum via `spec.configuration.zookeeper.keeper` is reconciled automatically with the updated member list. Instances using manual `zookeeper.nodes` entries must be updated by hand.
+
+### Verify Keeper scaling
+
+Query `mntr` on every Keeper pod after `chk` reports `Completed`:
+
+```bash
+for pod in $(kubectl -n <quorum-namespace> get pods \
+    -l clickhouse-keeper.altinity.com/chk=<chk-name> -o name); do
+  echo "== ${pod}"
+  kubectl -n <quorum-namespace> exec "${pod}" -c clickhouse-keeper -- bash -c \
+    'exec 3<>/dev/tcp/127.0.0.1/2181; printf mntr >&3; timeout 5 cat <&3' \
+    | grep -E 'zk_server_state|zk_synced_followers'
+done
+```
+
+Confirm that:
+
+- exactly one member reports `zk_server_state leader` with `zk_synced_followers` equal to `replicasCount - 1` (for example, `4` in a 5-node quorum);
+- every other member reports `zk_server_state follower`;
+- from a ClickHouse pod, `SELECT name FROM system.zookeeper WHERE path = '/'` succeeds.
+
+---
+
+ClickHouse is a registered trademark of ClickHouse, Inc. https://clickhouse.com
+
+Alauda is an independent vendor. This product is not affiliated with, endorsed by, or sponsored by ClickHouse, Inc. All trademarks are the property of their respective owners and are used here for identification purposes only.
