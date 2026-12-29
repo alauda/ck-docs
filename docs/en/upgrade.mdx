@@ -37,16 +37,16 @@ kubectl -n operators patch installplan <installplan-name> --type merge -p '{"spe
   - To allow outbound URLs or remote hosts on a specific instance, declare a `files` override (for example `config.d/02-remote-url-allow-hosts.xml`) containing `<remote_url_allow_hosts>` entries and add the required `GRANT READ ON URL/REMOTE/S3/FILE` and `GRANT CREATE TEMPORARY TABLE ON *.*` entries to the user's `grants/query`.
 - **Temporary operator-wide compatibility switches.** If you need a transitional window during upgrade while migrating legacy clients or workloads, you can temporarily relax individual defaults in `ClickHouseOperatorConfiguration` under `spec.configuration.security.auth`:
 
-```yaml
-spec:
-  configuration:
-    security:
-      auth:
-        allowDefaultOperatorPassword: "no"  # default: "no"
-        allowPasswordlessDefault: "no"      # default: "no"
-        restrictTableFunctions: "yes"       # default: "yes"
-        autoClusterSecret: "yes"            # default: "yes"
-```
+  ```yaml
+  spec:
+    configuration:
+      security:
+        auth:
+          allowDefaultOperatorPassword: "no"  # default: "no"
+          allowPasswordlessDefault: "no"      # default: "no"
+          restrictTableFunctions: "yes"       # default: "yes"
+          autoClusterSecret: "yes"            # default: "yes"
+  ```
 
 ## Upgrade from v4.4.x to v4.5.3 \{#upgrade-from-v44x-to-v450\}
 
